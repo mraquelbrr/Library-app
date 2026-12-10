@@ -3,7 +3,7 @@ import * as db from './db.js';
 import { GOOGLE_BOOKS_KEY, AMAZON_STORE } from './config.js';
 import { nightOf, addDays, streakInfo, greeting, backupDue, daysSince, esc, spineColor, spineSize, GENRES, TROPES, ymd } from './logic.js';
 
-const VERSION = '0.1.1';
+const VERSION = '0.1.2';
 const NAME = 'Quel';
 const GOAL_YEAR = 2027;
 
@@ -76,7 +76,7 @@ function moons(st, animate = false) {
 }
 
 function cover(b, w = 56, h = 84) {
-  const src = b.coverUrl || (b.coverId ? `https://covers.openlibrary.org/b/id/${encodeURIComponent(b.coverId)}-M.jpg` : '');
+  const src = b.customCover || b.coverUrl || (b.coverId ? `https://covers.openlibrary.org/b/id/${encodeURIComponent(b.coverId)}-M.jpg` : '');
   const img = src ? `<img src="${esc(src)}" alt="" loading="lazy" class="cv">` : '';
   return `<div class="cover" style="width:${w}px;height:${h}px;--c:${spineColor(b.id)}"><span class="ct">${esc(b.title)}</span>${img}</div>`;
 }
@@ -333,6 +333,37 @@ function showResults(q, docs, box, demo = false) {
 }
 
 /* ---------------- painel: formulário do livro ---------------- */
+/* Capa no formulário: a da busca ou uma foto escolhida pela Quel */
+function coverBlock(pre, custom) {
+  const src = pre.gbId && pre.olKey ? 'do Google Books e da Open Library' : pre.gbId ? 'do Google Books' : pre.olKey ? 'da Open Library' : '';
+  const hasSearch = !!(pre.coverId || pre.coverUrl);
+  const txt = custom ? 'Capa: sua foto.' : hasSearch ? `Capa e dados ${src}. Dá para corrigir tudo abaixo.` : src ? `Dados ${src}, sem capa. Você pode pôr uma foto.` : 'Sem capa ainda. Você pode pôr uma foto.';
+  return `<div class="row" style="margin-bottom:12px;align-items:flex-start;gap:14px">${cover({ id: pre.id || pre.olKey || pre.gbId || 'x', title: pre.title || 'Capa', coverId: pre.coverId, coverUrl: pre.coverUrl, customCover: custom }, 64, 96)}
+    <div class="stack" style="flex:1;gap:6px"><span class="xs mu">${txt}</span>
+      <label class="btn ghost" style="cursor:pointer">${ic('edit', 18)} ${custom ? 'Trocar foto' : 'Pôr foto da capa'}<input type="file" id="coverFile" accept="image/*" hidden></label>
+      ${custom ? `<button type="button" class="btn quiet" data-act="coverclear">${hasSearch ? 'Voltar para a capa da busca' : 'Tirar a foto'}</button>` : ''}</div></div>`;
+}
+
+// Reduz a foto (até 480 px de altura, JPEG) para ocupar pouco espaço e caber no backup.
+async function photoToCover(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = bad; i.src = url; });
+    const scale = Math.min(1, 480 / img.naturalHeight, 320 / img.naturalWidth);
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.naturalWidth * scale); c.height = Math.round(img.naturalHeight * scale);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', 0.82);
+  } finally { URL.revokeObjectURL(url); }
+}
+
+function refreshCoverBlock(sh) {
+  const pre = sh._pre || {};
+  const custom = sh._custom === undefined ? (pre.customCover || null) : sh._custom;
+  const t = sh.querySelector('#bForm [name=title]')?.value.trim();
+  sh.querySelector('#bCover').innerHTML = coverBlock({ ...pre, title: t || pre.title }, custom);
+}
+
 function openBookForm(pre = {}, mode = 'add') {
   const hasLendo = reading().length > 0;
   const list = pre.list || (hasLendo ? 'quero' : 'lendo');
@@ -341,7 +372,7 @@ function openBookForm(pre = {}, mode = 'add') {
   const sel = (arr, v) => (arr || []).includes(v);
   openSheet(`${sheetHead(mode === 'add' ? 'Confirmar livro' : 'Editar livro')}
     <form id="bForm" data-mode="${mode}" data-id="${esc(pre.id || '')}">
-      ${(pre.coverId || pre.coverUrl) ? `<div class="row" style="margin-bottom:12px">${cover({ id: pre.olKey || pre.gbId || 'x', title: pre.title, coverId: pre.coverId, coverUrl: pre.coverUrl }, 64, 96)}<span class="xs mu">Capa e dados ${pre.gbId && pre.olKey ? 'do Google Books e da Open Library' : pre.gbId ? 'do Google Books' : 'da Open Library'}. Dá para corrigir tudo abaixo.</span></div>` : ''}
+      <div id="bCover">${coverBlock(pre, pre.customCover || null)}</div>
       <label class="field"><span>Título</span><input class="inp" name="title" required value="${esc(pre.title || '')}"></label>
       <label class="field"><span>Autora (se forem várias, separe por vírgula)</span><input class="inp" name="authors" value="${esc((pre.authors || []).join(', '))}"></label>
       ${mode === 'add' ? `<div class="field"><span>Lista</span><div class="chips" role="radiogroup" aria-label="Lista">${LISTS.map(([k, l]) => `<button type="button" class="chip" data-radio="list" data-v="${k}" role="radio" aria-checked="${k === list}" aria-pressed="${k === list}">${l}</button>`).join('')}</div></div>` : ''}
@@ -370,7 +401,7 @@ async function saveBookForm(form) {
   const mode = form.dataset.mode, now = Date.now();
   const id = mode === 'edit' ? form.dataset.id : db.uid();
   const old = S.books.get(id) || {};
-  const book = { ...old, id, title, authors: (f.get('authors') || '').split(',').map(s => s.trim()).filter(Boolean), seriesId, seriesNumber: (f.get('seriesNumber') || '').trim() || null, pages: Number(f.get('pages')) || null, genres: picked('genres'), tropes: picked('tropes'), ku: !!f.get('ku'), olKey: pre.olKey || old.olKey || null, gbId: pre.gbId || old.gbId || null, coverId: pre.coverId || old.coverId || null, coverUrl: pre.coverUrl || old.coverUrl || null, addedAt: old.addedAt || now, updatedAt: now };
+  const book = { ...old, id, title, authors: (f.get('authors') || '').split(',').map(s => s.trim()).filter(Boolean), seriesId, seriesNumber: (f.get('seriesNumber') || '').trim() || null, pages: Number(f.get('pages')) || null, genres: picked('genres'), tropes: picked('tropes'), ku: !!f.get('ku'), olKey: pre.olKey || old.olKey || null, gbId: pre.gbId || old.gbId || null, coverId: pre.coverId || old.coverId || null, coverUrl: pre.coverUrl || old.coverUrl || null, customCover: sh._custom === undefined ? (old.customCover || pre.customCover || null) : sh._custom, addedAt: old.addedAt || now, updatedAt: now };
   ops.push({ store: 'books', value: book });
   if (mode === 'add') {
     const list = sh.dataset.list;
@@ -496,6 +527,7 @@ document.addEventListener('click', async e => {
     case 'goshelf': S.tab = 'estante'; S.shelfList = el.dataset.list; return render();
     case 'list': S.shelfList = el.dataset.list; return render();
     case 'move': return moveList(id, el.dataset.list);
+    case 'coverclear': sh._custom = null; return refreshCoverBlock(sh);
     case 'edit': { const b = S.books.get(id); return openBookForm({ ...b }, 'edit'); }
     case 'remove': {
       const b = S.books.get(id);
@@ -533,7 +565,14 @@ document.addEventListener('click', async e => {
 document.addEventListener('input', e => {
   if (e.target.id === 'pr') document.getElementById('pv').textContent = e.target.value;
 });
-document.addEventListener('change', e => { if (e.target.id === 'restoreFile' && e.target.files[0]) { doRestore(e.target.files[0]); e.target.value = ''; } });
+document.addEventListener('change', async e => {
+  if (e.target.id === 'restoreFile' && e.target.files[0]) { doRestore(e.target.files[0]); e.target.value = ''; }
+  if (e.target.id === 'coverFile' && e.target.files[0]) {
+    const sh = e.target.closest('.sheet'), file = e.target.files[0]; e.target.value = '';
+    try { sh._custom = await photoToCover(file); refreshCoverBlock(sh); }
+    catch { toast('Não consegui abrir essa foto. Tente outra.'); }
+  }
+});
 document.addEventListener('submit', async e => {
   e.preventDefault();
   const f = e.target;
