@@ -1,4 +1,4 @@
-# Quel's Book Nook
+# Book Nook
 
 Diário de leitura pessoal para iPhone: progresso, sequência de noites lendo (fases da lua), estante com listas e backup.
 
