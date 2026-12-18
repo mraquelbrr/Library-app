@@ -1,21 +1,22 @@
 // Quel's Book Nook · Fase 1 · Base do dia a dia
 import * as db from './db.js';
 import { GOOGLE_BOOKS_KEY, AMAZON_STORE } from './config.js';
-import { nightOf, addDays, streakInfo, greeting, backupDue, daysSince, esc, spineColor, spineSize, GENRES, TROPES, ymd } from './logic.js';
+import { nightOf, addDays, streakInfo, greeting, backupDue, daysSince, esc, spineColor, spineSize, GENRES, TROPES, ymd, PACES, ENDINGS, paceLabel, endingLabel, ratingTxt, tapStar, goalInfo, nextInSeries, seriesSlots, matchFilter, filterActive } from './logic.js';
 
-const VERSION = '0.1.9';
+const VERSION = '0.2.0';
 const NAME = 'Quel';
 const GOAL_YEAR = 2027;
 
 /* ---------------- estado ---------------- */
 const S = {
   tab: 'hoje', shelfList: 'lendo',
-  books: new Map(), readings: new Map(), series: new Map(), logs: [], goals: new Map(),
+  books: new Map(), readings: new Map(), series: new Map(), reviews: new Map(), logs: [], goals: new Map(), filter: null,
   set: {}, backupSnoozed: false, lastNewMoon: -1
 };
 
 async function load() {
-  const [books, readings, series, logs, goals, settings] = await Promise.all(['books', 'readings', 'series', 'logs', 'goals', 'settings'].map(db.all));
+  const [books, readings, series, logs, goals, settings, reviews] = await Promise.all(['books', 'readings', 'series', 'logs', 'goals', 'settings', 'reviews'].map(db.all));
+  S.reviews = new Map(reviews.map(r => [r.bookId, r]));
   S.books = new Map(books.map(b => [b.id, b]));
   S.readings = new Map(readings.map(r => [r.bookId, r]));
   S.series = new Map(series.map(s => [s.id, s]));
@@ -47,7 +48,9 @@ const IC = {
   search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>',
   edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/>',
   save: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
-  upload: '<path d="M12 16V5M7 10l5-5 5 5M5 20h14"/>'
+  upload: '<path d="M12 16V5M7 10l5-5 5 5M5 20h14"/>',
+  filter: '<path d="M4 6h16M7 12h10M10 18h4"/>',
+  chev: '<path d="M9 6l6 6-6 6"/>'
 };
 const ic = (n, s = 22, c = 'currentColor', fill = 'none') => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="${fill}" stroke="${c}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[n]}</svg>`;
 
@@ -182,11 +185,7 @@ function viewHoje(opts) {
       ${q ? `<button class="btn quiet block" data-act="goshelf" data-list="quero">Ver minha lista Quero ler (${q})</button>` : ''}</div></div>`;
   }
 
-  const y = now.getFullYear();
-  const goal = S.goals.get(GOAL_YEAR)?.target || 20;
-  const goalHtml = y < GOAL_YEAR
-    ? `<div class="card goal"><span>Meta ${GOAL_YEAR} · <b>${goal} livros</b></span><span class="sm mu">começa em 1º de janeiro</span></div>`
-    : `<div class="card goal"><span>Meta ${y}</span><b>${byList('lido').filter(r => r.finishedAt && new Date(r.finishedAt).getFullYear() === y).length} de ${S.goals.get(y)?.target || goal} livros</b></div>`;
+  const goalHtml = goalCard(now);
 
   return `<header class="top"><p class="date">${esc(dateTxt)}</p><h1>${greeting(now)}, ${NAME}</h1></header>
     ${due ? `<div class="alert" role="note">${ic('bell', 22, 'var(--act)')}<div><p><b>Faça uma cópia de segurança.</b> ${S.set.lastBackup ? `Faz ${daysSince(S.set.lastBackup)} dias desde a última.` : 'Você ainda não fez nenhuma.'} Seus dados ficam só neste iPhone.</p><div class="row"><button class="btn primary" data-act="backup">${ic('save', 18)} Fazer backup</button><button class="btn quiet" data-act="snooze">Depois</button></div></div></div>` : ''}
@@ -210,6 +209,23 @@ function moonWindow(st, title, sub, isNew) {
   </button>`;
 }
 
+/* ---------------- Meta anual (F07) ---------------- */
+function goalData(now = new Date()) {
+  const year = Math.max(GOAL_YEAR, now.getFullYear());
+  const target = S.goals.get(year)?.target || S.goals.get(GOAL_YEAR)?.target || 20;
+  const finished = byList('lido').map(r => r.finishedAt);
+  return { year, ...goalInfo(year, target, finished, now) };
+}
+function goalRing(g, size = 64) {
+  const c = 2 * Math.PI * 26, frac = Math.min(1, g.done / g.target);
+  const col = g.state === 'batida' ? '#E8C25A' : '#9DBB86';
+  return `<svg class="ring" width="${size}" height="${size}" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="26" fill="none" stroke="#3D2F23" stroke-width="7"/>${frac > 0 ? `<circle cx="32" cy="32" r="26" fill="none" stroke="${col}" stroke-width="7" stroke-linecap="round" stroke-dasharray="${(frac * c).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 32 32)"/>` : ''}${g.state === 'batida' ? '<path d="M32 20c1.4 3 4 4.3 4 7a4 4 0 0 1-8 0c0-2.3 2.6-3.8 4-7z" fill="#E8C25A"/><rect x="29" y="33" width="6" height="12" rx="1.5" fill="#F1E5CC"/>' : ''}</svg>`;
+}
+function goalCard(now = new Date()) {
+  const g = goalData(now);
+  return `<div class="card goal goalring" role="group" aria-label="Meta ${g.year}: ${g.done} de ${g.target} livros, ${g.text}">${goalRing(g)}<div style="flex:1"><div class="label">Meta ${g.year}</div><div class="gnum"><b>${g.done}</b> de ${g.target} livros</div><div class="sm ${g.state === 'atras' ? 'hi' : 'ok'}">${g.text}</div></div></div>`;
+}
+
 /* ---------------- Estante ---------------- */
 const LISTS = [['lendo', 'Lendo'], ['quero', 'Quero ler'], ['lido', 'Lidos']];
 function shelfSky() {
@@ -222,10 +238,14 @@ function sortList(list, arr) {
 }
 function viewEstante() {
   const counts = Object.fromEntries(LISTS.map(([k]) => [k, byList(k).length]));
-  const items = sortList(S.shelfList, byList(S.shelfList)).map(r => S.books.get(r.bookId));
+  const all = sortList(S.shelfList, byList(S.shelfList)).map(r => S.books.get(r.bookId));
+  const items = all.filter(b => matchFilter(b, S.reviews.get(b.id), S.filter));
+  const fOn = filterActive(S.filter);
   const perRow = Math.max(4, Math.floor((Math.min(window.innerWidth, 560) - 90) / 52));
   let shelf;
-  if (!items.length) {
+  if (!items.length && fOn && all.length) {
+    shelf = `<div class="card empty"><h2>Nenhum livro com esses filtros</h2><p>Ritmo e spice vêm das reviews: só aparecem livros que você já avaliou.</p><button class="btn quiet" data-act="clearfilter">Limpar filtros</button></div>`;
+  } else if (!items.length) {
     const msg = { lendo: ['Nada em Lendo agora', 'Escolha o livro que está no seu Kindle.'], quero: ['Sua lista Quero ler está vazia', 'Guarde aqui os livros que você quer ler depois.'], lido: ['Nenhum livro lido ainda', 'Os livros que você terminar aparecem aqui.'] }[S.shelfList];
     shelf = `<div class="shelf">${shelfSky()}<div class="srow" style="justify-content:center">${candle().replace('#E8A23B" opacity=".16"', '#E8A23B" opacity="0"').replace('fill="#E8A23B"/><rect', 'fill="#3D2F23"/><rect')}</div><div class="board"></div>
       <div class="empty"><h2>${msg[0]}</h2><p>${msg[1]}</p><button class="btn primary" data-act="busca" data-list="${S.shelfList}">${ic('search', 20)} Buscar livro</button></div></div>`;
@@ -240,8 +260,35 @@ function viewEstante() {
       <div class="list" aria-label="Livros em ${LISTS.find(l => l[0] === S.shelfList)[1]}">${items.map(b => { const r = S.readings.get(b.id); return `<button data-act="ficha" data-id="${esc(b.id)}">${cover(b, 40, 60)}<div style="flex:1"><div class="lt">${esc(b.title)}</div><div class="xs mu">${esc(authorsTxt(b))}${seriesTxt(b) ? ' · ' + seriesTxt(b) : ''}</div></div>${S.shelfList === 'lendo' ? `<b class="sm">${r.percent || 0}%</b>` : ''}</button>`; }).join('')}</div>`;
   }
   return `<header class="row between"><h1>Minha estante</h1><button class="iconbtn" data-act="busca" aria-label="Adicionar livro">${ic('plus', 22)}</button></header>
-    <div class="chips" role="group" aria-label="Listas">${LISTS.map(([k, l]) => `<button class="chip" data-act="list" data-list="${k}" aria-pressed="${S.shelfList === k}">${l} · ${counts[k]}</button>`).join('')}</div>
+    <div class="row" style="gap:8px;align-items:flex-start"><div class="chips" role="group" aria-label="Listas" style="flex:1">${LISTS.map(([k, l]) => `<button class="chip" data-act="list" data-list="${k}" aria-pressed="${S.shelfList === k}">${l} · ${counts[k]}</button>`).join('')}</div><button class="iconbtn filt${fOn ? ' on' : ''}" data-act="filtros" aria-label="Filtrar por ritmo, spice e tropes">${ic('filter', 22)}</button></div>
+    ${fOn ? `<div class="chips static fbar" aria-label="Filtros ativos">${filterChips()}<button class="chip sm" data-act="clearfilter">Limpar</button></div><p class="xs mu" style="margin:-4px 0 0">${items.length} de ${all.length} ${all.length === 1 ? 'livro' : 'livros'}</p>` : ''}
     ${shelf}`;
+}
+function filterChips() {
+  const f = S.filter || {}, out = [];
+  if (f.pace) out.push(`Ritmo ${paceLabel(f.pace).toLowerCase()}`);
+  if (f.spiceMin != null) out.push(f.spiceMin === 0 ? 'Sem spice' : `Spice ${f.spiceMin}+`);
+  (f.tropes || []).forEach(t => out.push(t));
+  return out.map(t => `<span class="chip sm on">${esc(t)}</span>`).join('');
+}
+function allTropes() {
+  const t = new Set([...TROPES, ...(S.set.customTropes || [])]);
+  S.books.forEach(b => (b.tropes || []).forEach(x => t.add(x)));
+  S.reviews.forEach(r => (r.tropes || []).forEach(x => t.add(x)));
+  return [...t];
+}
+function openFiltros() {
+  const f = S.filter || {};
+  openSheet(`${sheetHead('Filtrar estante')}
+    <div class="field"><span>Ritmo</span><div class="chips">${PACES.map(([k, l]) => `<button type="button" class="chip" data-fpace="${k}" aria-pressed="${f.pace === k}">${l}</button>`).join('')}</div></div>
+    <div class="field"><span>Spice</span><div class="chips">${[0, 1, 2, 3, 4, 5].map(n => `<button type="button" class="chip sm" data-fspice="${n}" aria-pressed="${f.spiceMin === n}">${n === 0 ? 'Qualquer' : n === 5 ? `${ic('flame', 16)} 5` : `${ic('flame', 16)} ${n}+`}</button>`).join('')}</div></div>
+    <div class="field"><span>Tropes e temas (o livro precisa ter todas as marcadas)</span><div class="chips">${allTropes().map(t => `<button type="button" class="chip sm" data-multi="ftropes" data-v="${esc(t)}" aria-pressed="${(f.tropes || []).includes(t)}">${esc(t)}</button>`).join('')}</div></div>
+    <div class="row"><button class="btn quiet" style="flex:1" data-act="clearfilter">Limpar</button><button class="btn primary" style="flex:2" data-act="applyfilter">Mostrar livros</button></div>`, sh => { sh.dataset.fpace = f.pace || ''; sh.dataset.fspice = f.spiceMin != null && f.spiceMin > 0 ? f.spiceMin : ''; }, 'Filtrar estante');
+}
+function applyFilter(sh) {
+  const tropes = [...sh.querySelectorAll('[data-multi="ftropes"][aria-pressed="true"]')].map(b => b.dataset.v);
+  const f = { pace: sh.dataset.fpace || null, spiceMin: sh.dataset.fspice ? Number(sh.dataset.fspice) : null, tropes };
+  S.filter = filterActive(f) ? f : null; closeSheet(); render();
 }
 
 /* ---------------- abas "em breve" ---------------- */
@@ -261,20 +308,21 @@ function viewEu() {
       <label class="btn ghost block" style="cursor:pointer">${ic('upload', 20)} Restaurar de um arquivo<input type="file" id="restoreFile" accept="application/json,.json" class="sr"></label>
     </section>
     ${standalone ? `<section class="card stack"><h2>Ícone do app</h2>${iconPicker()}<p class="xs mu" style="margin:0">O iPhone grava o ícone na hora da instalação. Para trocar: <b>faça um backup antes</b> (apagar o app da Tela de Início apaga os dados dele), escolha o ícone no Safari, adicione de novo e use Restaurar.</p></section>` : `<section class="card stack"><h2>Instalar no iPhone</h2><p class="sm" style="margin:0"><b>1. Escolha o ícone</b></p>${iconPicker()}<ol class="sm" start="2" style="margin:0;padding-left:20px"><li>Toque em <b>Compartilhar</b> (o quadrado com a seta) no <b>Safari</b>.</li><li>Escolha <b>Adicionar à Tela de Início</b>.</li><li>Abra sempre pelo ícone: assim ele funciona sem internet e seus dados ficam mais protegidos.</li></ol></section>`}
-    <section class="card goal"><span>Meta ${GOAL_YEAR}</span><b>${S.goals.get(GOAL_YEAR)?.target || 20} livros</b></section>
+    ${goalCard()}
+    <form class="card stack" id="goalForm"><label class="field" style="margin:0"><span>Quantos livros em ${goalData().year}?</span><div class="search"><input class="inp" name="target" type="number" inputmode="numeric" min="1" max="999" value="${goalData().target}"><button class="btn ghost" type="submit">Salvar meta</button></div></label></form>
     <div class="soon">${pattern(90, 'pw')}<div class="in"><span class="seal">EM BREVE · FASE 5</span><h2 style="margin:10px 0 6px">Wrapped</h2><p class="mu" style="margin:0">Todo dia 1º, o seu mês em livros; em janeiro de 2028, o seu 2027 inteiro. Só aqui no app.</p></div></div>
     <section class="card stack"><h2>Cuidado</h2><p class="mu sm" style="margin:0">Apaga todos os livros, registros e a sequência deste iPhone. Faça um backup antes.</p><button class="btn danger block" data-act="wipe">Apagar todos os dados</button></section>
-    <p class="xs mu" style="text-align:center">Quel's Book Nook · versão ${VERSION} · Fase 1</p>`;
+    <p class="xs mu" style="text-align:center">Quel's Book Nook · versão ${VERSION} · Fase 2</p>`;
 }
 
 /* ---------------- painel: buscar livro ---------------- */
-function openBusca(list = null) {
+function openBusca(list = null, q = '') {
   const sh = openSheet(`${sheetHead('Adicionar livro')}
     <form class="search" id="sForm" role="search"><label class="sr" for="q">Título ou autora</label><input class="inp" id="q" type="search" placeholder="Título e autora" enterkeyhint="search" autocomplete="off" autocapitalize="none"><button class="btn primary" type="submit" aria-label="Buscar">${ic('search', 20)}</button></form>
     <div id="sRes" style="margin:10px 0"></div>
     <button class="btn quiet block" data-act="manual">Não achei: adicionar à mão</button>`, null, 'Adicionar livro');
   sh.dataset.list = list || '';
-  sh.querySelector('#q').focus();
+  if (q) { sh.querySelector('#q').value = q; doSearch(q, sh.querySelector('#sRes')); } else sh.querySelector('#q').focus();
 }
 let searchCtl;
 /* Busca em duas fontes ao mesmo tempo: Google Books (se houver chave) e Open Library.
@@ -491,13 +539,98 @@ function openFicha(id) {
   const b = S.books.get(id); if (!b) return;
   const r = S.readings.get(id) || { list: 'quero', percent: 0 };
   openSheet(`${sheetHead('')}
-    <div class="row" style="align-items:flex-start;gap:16px">${cover(b, 96, 144)}<div style="flex:1"><h2 style="font-size:26px">${esc(b.title)}</h2><p class="mu sm" style="margin:4px 0">${esc(authorsTxt(b))}</p>${seriesTxt(b) ? `<p class="sm" style="margin:0">${seriesTxt(b)}</p>` : ''}<div class="row" style="margin-top:8px;flex-wrap:wrap">${b.ku ? '<span class="seal">KU</span>' : ''}${b.pages ? `<span class="xs mu">${b.pages} páginas</span>` : ''}</div></div></div>
+    <div class="row" style="align-items:flex-start;gap:16px">${cover(b, 96, 144)}<div style="flex:1"><h2 style="font-size:26px">${esc(b.title)}</h2><p class="mu sm" style="margin:4px 0">${esc(authorsTxt(b))}</p>${seriesOf(b) ? `<button class="linkbtn sm" data-act="serie" data-id="${esc(b.seriesId)}">${seriesTxt(b)}${seriesOf(b).total ? ` de ${seriesOf(b).total}` : ''} ${ic('chev', 14)}</button>` : ''}<div class="row" style="margin-top:8px;flex-wrap:wrap">${b.ku ? '<span class="seal">KU</span>' : ''}${b.pages ? `<span class="xs mu">${b.pages} páginas</span>` : ''}</div></div></div>
     ${(b.genres?.length || b.tropes?.length) ? `<div class="chips static" style="margin-top:14px">${[...(b.genres || []), ...(b.tropes || [])].map(t => `<span class="chip">${esc(t)}</span>`).join('')}</div>` : ''}
     <div class="field" style="margin-top:16px"><span>Lista</span><div class="chips" role="radiogroup">${LISTS.map(([k, l]) => `<button class="chip" role="radio" data-act="move" data-id="${esc(id)}" data-list="${k}" aria-checked="${r.list === k}" aria-pressed="${r.list === k}">${l}</button>`).join('')}</div></div>
     ${r.list === 'lendo' ? `<div class="card" style="margin-bottom:12px"><div class="row between"><span class="label">Progresso</span><b>${r.percent || 0}%</b></div><div class="bar" style="margin:8px 0"><i style="width:${r.percent || 0}%"></i></div><button class="btn primary block" data-act="registrar" data-id="${esc(id)}">${ic('flame', 18)} Registrar leitura</button></div>` : ''}
-    ${r.list === 'lido' && r.finishedAt ? `<p class="sm mu">Terminado em ${new Date(r.finishedAt).toLocaleDateString('pt-BR')}. A review detalhada chega na Fase 2.</p>` : ''}
+    ${r.list === 'lido' ? reviewBlock(b, r) : ''}
+    ${nextBlock(b)}
     <a class="btn ghost block" style="margin-top:6px" href="${amazonUrl(b)}" target="_blank" rel="noopener">${ic('search', 18)} Abrir na Amazon</a>
     <div class="row" style="margin-top:6px"><button class="btn quiet" style="flex:1" data-act="edit" data-id="${esc(id)}">${ic('edit', 18)} Editar</button><button class="btn danger" style="flex:1" data-act="remove" data-id="${esc(id)}">Remover</button></div>`, null, b.title);
+}
+
+function stars(v, size = 18) {
+  let o = '';
+  for (let i = 1; i <= 5; i++) { const f = v >= i ? 1 : v >= i - 0.5 ? .5 : 0; o += starSvg(f, size); }
+  return o;
+}
+let starN = 0;
+function starSvg(f, size) {
+  const id = 'sg' + (starN++);
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true"><defs><linearGradient id="${id}"><stop offset="${f * 100}%" stop-color="#E8A23B"/><stop offset="${f * 100}%" stop-color="#3D2F23"/></linearGradient></defs><path d="M12 2.8l2.8 5.9 6.4.8-4.7 4.4 1.2 6.4L12 17.2l-5.7 3.1 1.2-6.4L2.8 9.5l6.4-.8z" fill="url(#${id})" stroke="#E8A23B" stroke-width="${f ? 0 : 1.2}"/></svg>`;
+}
+const flames = (n, size = 16) => [1, 2, 3, 4, 5].map(i => ic('flame', size, i <= n ? '#E08A5E' : '#3D2F23', i <= n ? '#E08A5E' : 'none')).join('');
+function reviewBlock(b, r) {
+  const rv = S.reviews.get(b.id);
+  const fin = r.finishedAt ? `Terminado em ${new Date(r.finishedAt).toLocaleDateString('pt-BR')}.` : '';
+  if (!rv) return `<div class="card rvnone"><p class="sm" style="margin:0 0 10px">${fin} <span class="mu">Ainda sem review. Leva menos de um minuto, só com toques.</span></p><button class="btn primary block" data-act="review" data-id="${esc(b.id)}">${ic('edit', 18)} Fazer review</button></div>`;
+  return `<div class="card rv"><div class="row between"><span class="label">Sua review</span><button class="linkbtn sm" data-act="review" data-id="${esc(b.id)}">Editar</button></div>
+    ${rv.rating ? `<div class="row" style="gap:6px;margin-top:6px">${stars(rv.rating)}<b>${ratingTxt(rv.rating)}</b></div>` : ''}
+    <div class="rvgrid">${rv.pace ? `<span><small>Ritmo</small>${paceLabel(rv.pace)}</span>` : ''}${rv.spice != null ? `<span><small>Spice</small><span class="fl">${flames(rv.spice)}</span></span>` : ''}${rv.ending ? `<span><small>Final</small>${endingLabel(rv.ending)}</span>` : ''}</div>
+    ${rv.tropes?.length ? `<div class="chips static" style="margin-top:8px">${rv.tropes.map(t => `<span class="chip sm">${esc(t)}</span>`).join('')}</div>` : ''}
+    ${rv.notes ? `<p class="it" style="margin:10px 0 0;font-size:18px">“${esc(rv.notes)}”</p>` : ''}
+    <p class="xs mu" style="margin:8px 0 0">${fin}</p></div>`;
+}
+function nextBlock(b) {
+  const ser = seriesOf(b); if (!ser) return '';
+  const n = nextInSeries(b, [...S.books.values()], ser.total);
+  if (!n) return '';
+  if (n.last) return `<p class="sm mu" style="margin:0 0 10px">Último livro de ${esc(ser.name)}.</p>`;
+  if (n.book) { const r2 = S.readings.get(n.book.id); const lst = r2 ? LISTS.find(l => l[0] === r2.list)?.[1] : ''; return `<button class="card next" data-act="ficha" data-id="${esc(n.book.id)}">${cover(n.book, 40, 60)}<div style="flex:1;text-align:left"><div class="label">Próximo da série · nº ${n.num}</div><div class="lt">${esc(n.book.title)}</div><div class="xs mu">${esc(lst)}${r2?.list === 'lendo' ? ` · ${r2.percent || 0}%` : ''}</div></div>${ic('chev', 18)}</button>`; }
+  return `<div class="card next gap"><div style="flex:1"><div class="label">Próximo da série · nº ${n.num}</div><div class="sm mu">Ainda não está na sua estante.</div></div><button class="btn ghost" data-act="buscanext" data-id="${esc(b.id)}">${ic('search', 18)} Buscar</button></div>`;
+}
+
+/* ---------------- painel: série (F06) ---------------- */
+function openSerie(sid) {
+  const ser = S.series.get(sid); if (!ser) return;
+  const { slots, extra } = seriesSlots(sid, [...S.books.values()], ser.total);
+  const row = (num, b) => {
+    if (!b) return `<li class="slot gap"><span class="n">${num}</span><span class="mu" style="flex:1">Falta na estante</span><button class="btn ghost sm2" data-act="buscaserie" data-id="${esc(sid)}">${ic('search', 16)} Buscar</button></li>`;
+    const r = S.readings.get(b.id); const st = r ? (r.list === 'lido' ? `<span class="ok">Lido${S.reviews.get(b.id)?.rating ? ' · ' + ratingTxt(S.reviews.get(b.id).rating) + '★' : ''}</span>` : r.list === 'lendo' ? `Lendo · ${r.percent || 0}%` : 'Quero ler') : '';
+    return `<li><button class="slot" data-act="ficha" data-id="${esc(b.id)}"><span class="n">${num}</span>${cover(b, 34, 51)}<span style="flex:1;text-align:left"><span class="lt">${esc(b.title)}</span><span class="xs mu" style="display:block">${st}</span></span></button></li>`;
+  };
+  const lidos = [...S.books.values()].filter(b => b.seriesId === sid && S.readings.get(b.id)?.list === 'lido').length;
+  openSheet(`${sheetHead(esc(ser.name))}
+    <p class="mu sm" style="margin:-6px 0 12px">${ser.author ? esc(ser.author) + ' · ' : ''}${lidos} ${lidos === 1 ? 'lido' : 'lidos'}${ser.total ? ` de ${ser.total}` : ''}</p>
+    <ol class="slots">${slots.map(s => s.books.length ? s.books.map(b => row(s.num, b)).join('') : row(s.num, null)).join('')}${extra.map(b => row(b.seriesNumber || '·', b)).join('')}</ol>
+    <form id="serieForm" data-id="${esc(sid)}" class="card" style="margin-top:12px"><label class="field" style="margin:0"><span>Quantos livros a série tem? (deixe vazio se não souber)</span><div class="search"><input class="inp" name="total" type="number" inputmode="numeric" min="1" max="99" value="${ser.total || ''}"><button class="btn ghost" type="submit">Salvar</button></div></label></form>`, null, ser.name);
+}
+
+/* ---------------- painel: review (F05) ---------------- */
+function openReview(bookId, afterFinish = false) {
+  const b = S.books.get(bookId); if (!b) return;
+  const rv = S.reviews.get(bookId) || {};
+  const pre = rv.tropes || b.tropes || [];
+  const tropes = [...new Set([...pre, ...allTropes()])];
+  openSheet(`${sheetHead(afterFinish ? 'Livro terminado!' : 'Sua review')}
+    <p class="it" style="font-size:21px;margin:-4px 0 14px;text-align:center">${esc(b.title)}</p>
+    <div class="field"><span>Nota <b id="rvNota" class="tx">${rv.rating ? ratingTxt(rv.rating) : ''}</b></span><div class="starrow" role="group" aria-label="Nota de 0,5 a 5. Toque de novo na mesma estrela para meia.">${[1, 2, 3, 4, 5].map(i => `<button type="button" data-star="${i}" aria-label="${i} ${i === 1 ? 'estrela' : 'estrelas'}"></button>`).join('')}</div><small class="xs mu">Toque duas vezes na mesma estrela para meia estrela.</small></div>
+    <div class="field"><span>Ritmo</span><div class="chips" role="radiogroup" aria-label="Ritmo">${PACES.map(([k, l]) => `<button type="button" class="chip" data-radio="pace" data-v="${k}" role="radio" aria-checked="${rv.pace === k}" aria-pressed="${rv.pace === k}">${l}</button>`).join('')}</div></div>
+    <div class="field"><span>Spice</span><div class="flamerow" role="group" aria-label="Spice de 0 a 5"><button type="button" class="chip sm" data-spice="0">Zero</button>${[1, 2, 3, 4, 5].map(i => `<button type="button" class="fb" data-spice="${i}" aria-label="Spice ${i}"></button>`).join('')}</div></div>
+    <div class="field"><span>Tropes e temas</span><div class="chips" id="tropeChips">${tropes.map(t => `<button type="button" class="chip sm" data-multi="tropes" data-v="${esc(t)}" aria-pressed="${pre.includes(t)}">${esc(t)}</button>`).join('')}</div>
+      <div class="search" style="margin-top:8px"><input class="inp" id="newTrope" placeholder="Criar trope (ex.: rejected mate)" autocapitalize="none"><button type="button" class="btn ghost" data-act="addtrope">Criar</button></div></div>
+    <div class="field"><span>Final</span><div class="chips" role="radiogroup" aria-label="Final">${ENDINGS.map(([k, l, d]) => `<button type="button" class="chip" data-radio="ending" data-v="${k}" role="radio" title="${d}" aria-checked="${rv.ending === k}" aria-pressed="${rv.ending === k}">${l}</button>`).join('')}</div></div>
+    <details class="field" ${rv.notes ? 'open' : ''}><summary>Anotações (opcional)</summary><textarea class="inp" id="rvNotes" rows="3" placeholder="O que você quer lembrar deste livro?">${esc(rv.notes || '')}</textarea></details>
+    <button class="btn primary block big" data-act="savereview" data-id="${esc(bookId)}">${ic('flame', 20)} Salvar review</button>
+    ${S.reviews.has(bookId) ? '' : `<button class="btn quiet block" style="margin-top:8px" data-act="skipreview" data-id="${esc(bookId)}">Agora não</button>`}`,
+  sh => { sh.dataset.rating = rv.rating || ''; sh.dataset.spice = rv.spice ?? ''; sh.dataset.pace = rv.pace || ''; sh.dataset.ending = rv.ending || ''; paintReview(sh); }, 'Review');
+}
+function paintReview(sh) {
+  const r = Number(sh.dataset.rating) || 0, sp = sh.dataset.spice === '' ? null : Number(sh.dataset.spice);
+  sh.querySelectorAll('[data-star]').forEach(btn => { const i = Number(btn.dataset.star); const f = r >= i ? 1 : r >= i - 0.5 ? .5 : 0; btn.innerHTML = starSvg(f, 34); btn.setAttribute('aria-pressed', r >= i - 0.5); });
+  sh.querySelector('#rvNota').textContent = r ? ratingTxt(r) + ' ★' : '';
+  sh.querySelectorAll('.fb').forEach(btn => { const i = Number(btn.dataset.spice); btn.innerHTML = ic('flame', 30, sp >= i ? '#E08A5E' : '#7A6450', sp >= i ? '#E08A5E' : 'none'); btn.setAttribute('aria-pressed', sp !== null && sp >= i); });
+  sh.querySelector('[data-spice="0"]').setAttribute('aria-pressed', sp === 0);
+}
+async function saveReview(sh, bookId) {
+  const now = Date.now(), old = S.reviews.get(bookId) || {};
+  const tropes = [...sh.querySelectorAll('[data-multi="tropes"][aria-pressed="true"]')].map(x => x.dataset.v);
+  const rv = { bookId, rating: Number(sh.dataset.rating) || null, pace: sh.dataset.pace || null, spice: sh.dataset.spice === '' ? null : Number(sh.dataset.spice), ending: sh.dataset.ending || null, tropes, notes: sh.querySelector('#rvNotes').value.trim() || null, createdAt: old.createdAt || now, updatedAt: now };
+  const b = S.books.get(bookId), r = S.readings.get(bookId);
+  const ops = [{ store: 'reviews', value: rv }, { store: 'books', value: { ...b, tropes: [...new Set([...(b.tropes || []), ...tropes])], updatedAt: now } }];
+  if (r) ops.push({ store: 'readings', value: { ...r, hasReview: true, reviewSkipped: false } });
+  await db.batch(ops); await load(); closeSheet(); render();
+  toast('Review salva.'); openFicha(bookId);
 }
 
 function amazonUrl(b) {
@@ -526,7 +659,9 @@ async function moveList(id, list) {
   if (list !== 'lido') r.finishedAt = null;
   await db.put('readings', r); await load();
   toast(`Movido para ${LISTS.find(l => l[0] === list)[1]}.`);
-  render(); openFicha(id);
+  render();
+  if (list === 'lido' && !S.reviews.has(id)) return openReview(id, true);
+  openFicha(id);
 }
 
 /* ---------------- painel: registrar leitura ---------------- */
@@ -561,7 +696,8 @@ async function saveRegistro(sh) {
   closeSheet();
   const grew = st.current > before.current;
   render({ newMoon: grew });
-  const t = finished ? `Livro terminado! “${S.books.get(bookId).title}” foi para Lidos.` : grew ? `Noite registrada · ${st.current} ${st.current === 1 ? 'noite' : 'noites'}${st.phase === 7 ? ' · lua cheia!' : ''}` : `Leitura atualizada: ${val}%.`;
+  if (finished) { toast(`“${S.books.get(bookId).title}” foi para Lidos.`); return openReview(bookId, true); }
+  const t = grew ? `Noite registrada · ${st.current} ${st.current === 1 ? 'noite' : 'noites'}${st.phase === 7 ? ' · lua cheia!' : ''}` : `Leitura atualizada: ${val}%.`;
   toast(t);
 }
 
@@ -597,12 +733,16 @@ async function doRestore(file) {
 
 /* ---------------- cliques ---------------- */
 document.addEventListener('click', async e => {
-  const el = e.target.closest('[data-act],[data-inc],[data-radio],[data-multi],#regSave');
+  const el = e.target.closest('[data-act],[data-inc],[data-radio],[data-multi],[data-star],[data-spice],[data-fpace],[data-fspice],#regSave');
   if (!el) return;
   const sh = el.closest('.sheet');
   if (el.id === 'regSave') return saveRegistro(sh);
   if (el.dataset.inc) { const v = Number(el.dataset.inc); setPct(sh, v === 100 ? 100 : Number(sh.querySelector('#pr').value) + v); return; }
   if (el.dataset.radio) { sh.dataset[el.dataset.radio] = el.dataset.v; el.parentElement.querySelectorAll('[data-radio]').forEach(b => { const on = b === el; b.setAttribute('aria-pressed', on); b.setAttribute('aria-checked', on); }); return; }
+  if (el.dataset.star) { sh.dataset.rating = tapStar(Number(sh.dataset.rating) || 0, Number(el.dataset.star)); return paintReview(sh); }
+  if (el.dataset.spice) { const v = Number(el.dataset.spice); sh.dataset.spice = sh.dataset.spice === String(v) && v > 0 ? v - 1 : v; return paintReview(sh); }
+  if (el.dataset.fpace) { const on = sh.dataset.fpace === el.dataset.fpace; sh.dataset.fpace = on ? '' : el.dataset.fpace; sh.querySelectorAll('[data-fpace]').forEach(x => x.setAttribute('aria-pressed', !on && x === el)); return; }
+  if (el.dataset.fspice) { const v = Number(el.dataset.fspice); sh.dataset.fspice = v || ''; sh.querySelectorAll('[data-fspice]').forEach(x => x.setAttribute('aria-pressed', x === el && v > 0)); return; }
   if (el.dataset.multi) { el.setAttribute('aria-pressed', el.getAttribute('aria-pressed') !== 'true'); return; }
   const a = el.dataset.act, id = el.dataset.id;
   switch (a) {
@@ -638,6 +778,15 @@ document.addEventListener('click', async e => {
       if (!chip) { box.insertAdjacentHTML('beforeend', `<button type="button" class="chip sm" data-multi="tropes" data-v="${esc(t)}" aria-pressed="true">${esc(t)}</button>`); } else chip.setAttribute('aria-pressed', 'true');
       inp.value = ''; toast(`Trope “${t}” criada.`); return;
     }
+    case 'review': return openReview(id);
+    case 'savereview': return saveReview(sh, id);
+    case 'skipreview': { const r = S.readings.get(id); if (r) { await db.put('readings', { ...r, reviewSkipped: true }); await load(); } closeSheet(); render(); toast('Tudo bem. A review fica esperando na ficha do livro.'); return; }
+    case 'serie': return openSerie(id);
+    case 'buscanext': { const b = S.books.get(id); return openBusca('quero', (b.authors || [])[0] || seriesOf(b)?.name || ''); }
+    case 'buscaserie': { const ser = S.series.get(id); return openBusca('quero', ser.author || ser.name); }
+    case 'filtros': return openFiltros();
+    case 'applyfilter': return applyFilter(sh);
+    case 'clearfilter': S.filter = null; closeSheet(); return render();
     case 'backup': return doBackup();
     case 'snooze': S.backupSnoozed = true; return render();
     case 'streakinfo': { const st = streak(); return dialog({ title: 'Fases da lua', text: `Cada noite com leitura registrada faz a lua crescer; 7 noites seguidas fecham uma lua cheia. A noite vira às 4h, então ler depois da meia-noite conta para a noite anterior. Sequência atual: ${st.current}. Recorde: ${st.record}. Luas cheias nesta sequência: ${st.fullMoons}.`, ok: 'Fechar', cancel: null }); }
@@ -665,6 +814,14 @@ document.addEventListener('submit', async e => {
   const f = e.target;
   if (f.id === 'sForm') return doSearch(f.querySelector('#q').value, f.parentElement.querySelector('#sRes'));
   if (f.id === 'bForm') return saveBookForm(f);
+  if (f.id === 'serieForm') {
+    const ser = S.series.get(f.dataset.id), total = Math.floor(Number(f.total.value)) || null;
+    await db.put('series', { ...ser, total }); await load(); render(); toast(total ? `Série com ${total} livros.` : 'Total da série apagado.'); return openSerie(ser.id);
+  }
+  if (f.id === 'goalForm') {
+    const y = goalData().year, target = Math.max(1, Math.floor(Number(f.target.value)) || 20);
+    await db.put('goals', { year: y, target }); await load(); render(); toast(`Meta de ${y}: ${target} livros.`); return;
+  }
   if (f.id === 'onbForm') {
     const goal = Math.max(1, Number(f.goal.value) || 20), count = Math.max(0, Math.floor(Number(f.streak.value) || 0));
     const now = Date.now();
@@ -691,4 +848,4 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && !d
 })();
 
 // Para os testes automáticos.
-window.__nook = { S, load, render, db, streak };
+window.__nook = { S, load, render, db, streak, goalData, openReview };

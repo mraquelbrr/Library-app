@@ -76,3 +76,70 @@ export function spineSize(id) { let h = 7; for (const c of String(id)) h = (h * 
 
 export const GENRES = ['romance', 'romantasia', 'fantasia', 'why choose'];
 export const TROPES = ['shifters', 'fated mates', 'enemies to lovers', 'morally grey', 'found family', 'slow burn', 'forced proximity', 'touch her and die', 'dark romance', 'vampiros', 'fae'];
+
+/* ---------------- Fase 2 · review, séries, meta, filtros ---------------- */
+export const PACES = [['lento', 'Lento'], ['medio', 'Médio'], ['rapido', 'Rápido']];
+export const ENDINGS = [['hea', 'HEA', 'felizes para sempre'], ['hfn', 'HFN', 'felizes por agora'], ['cliff', 'Cliffhanger', 'termina no suspense'], ['aberto', 'Aberto', 'fica em aberto'], ['triste', 'Triste', 'final triste']];
+export const paceLabel = k => (PACES.find(p => p[0] === k) || [])[1] || '';
+export const endingLabel = k => (ENDINGS.find(p => p[0] === k) || [])[1] || '';
+
+// Nota com meia estrela: "4,5".
+export const ratingTxt = r => String(r).replace('.', ',');
+
+// Toque na estrela i: marca i; tocar de novo na mesma deixa meia (i - 0,5); de novo volta a i.
+export function tapStar(current, i) {
+  if (current === i) return i - 0.5;
+  return i;
+}
+
+// Meta do ano. finished: datas (ms) em que livros foram terminados.
+export function goalInfo(year, target, finished, now = new Date()) {
+  const y = now.getFullYear();
+  const done = finished.filter(t => t && new Date(t).getFullYear() === year).length;
+  if (y < year) return { state: 'antes', done: 0, target, diff: 0, text: 'começa em 1º de janeiro' };
+  if (done >= target) return { state: 'batida', done, target, diff: done - target, text: 'meta batida!' };
+  if (y > year) return { state: 'encerrada', done, target, diff: done - target, text: `faltaram ${target - done}` };
+  const start = new Date(year, 0, 1).getTime(), end = new Date(year + 1, 0, 1).getTime();
+  const expected = Math.floor(target * (now.getTime() - start) / (end - start));
+  const diff = done - expected;
+  const text = diff === 0 ? 'no ritmo' : diff > 0 ? `${diff} à frente do ritmo` : `${-diff} atrás do ritmo`;
+  return { state: diff >= 0 ? 'ritmo' : 'atras', done, target, diff, text };
+}
+
+// Número do livro na série ("2", "2.5") → número ou null.
+export const seriesNum = n => { const v = parseFloat(String(n ?? '').replace(',', '.')); return Number.isFinite(v) ? v : null; };
+
+// Próximo da série: o livro de número inteiro seguinte. books: todos os livros.
+export function nextInSeries(book, books, total = null) {
+  const cur = seriesNum(book.seriesNumber);
+  if (!book.seriesId || cur === null) return null;
+  const num = Math.floor(cur) + 1;
+  if (total && num > total) return { num, last: true, book: null };
+  const found = books.find(b => b.id !== book.id && b.seriesId === book.seriesId && seriesNum(b.seriesNumber) === num) || null;
+  return { num, last: false, book: found };
+}
+
+// Vagas da série: 1..total (ou até o maior número que você tem); vaga sem livro = lacuna.
+export function seriesSlots(seriesId, books, total = null) {
+  const mine = books.filter(b => b.seriesId === seriesId);
+  const nums = mine.map(b => seriesNum(b.seriesNumber)).filter(n => n !== null);
+  const max = Math.max(total || 0, ...nums.map(Math.ceil), 0);
+  const slots = [];
+  for (let i = 1; i <= max; i++) slots.push({ num: i, books: mine.filter(b => seriesNum(b.seriesNumber) === i) });
+  // números quebrados (ex.: 2.5) e livros sem número entram no fim
+  const extra = mine.filter(b => { const n = seriesNum(b.seriesNumber); return n === null || !Number.isInteger(n) || n > max; });
+  return { slots, extra };
+}
+
+// Filtros da estante. f = { pace, spiceMin, tropes: [] }. Ritmo e spice vêm da review.
+export function matchFilter(book, review, f) {
+  if (!f) return true;
+  if (f.pace && review?.pace !== f.pace) return false;
+  if (f.spiceMin != null && !(review && review.spice != null && review.spice >= f.spiceMin)) return false;
+  if (f.tropes?.length) {
+    const has = new Set([...(book.tropes || []), ...(review?.tropes || [])]);
+    if (!f.tropes.every(t => has.has(t))) return false;
+  }
+  return true;
+}
+export const filterActive = f => !!f && (!!f.pace || f.spiceMin != null || (f.tropes?.length > 0));
