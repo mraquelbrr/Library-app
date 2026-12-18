@@ -1,5 +1,5 @@
 // Service worker: guarda o app no iPhone para abrir sem internet.
-const VERSION = 'nook-v0.1.10';
+const VERSION = 'nook-v0.1.12';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css', 'fonts/fonts.css',
   'js/app.js', 'js/config.js', 'js/db.js', 'js/logic.js',

@@ -3,7 +3,7 @@ import * as db from './db.js';
 import { GOOGLE_BOOKS_KEY, AMAZON_STORE } from './config.js';
 import { nightOf, addDays, streakInfo, greeting, backupDue, daysSince, esc, spineColor, spineSize, GENRES, TROPES, ymd } from './logic.js';
 
-const VERSION = '0.1.5';
+const VERSION = '0.1.7';
 const NAME = 'Quel';
 const GOAL_YEAR = 2027;
 
@@ -286,11 +286,19 @@ export function gbToDoc(it) {
 
 async function searchGoogle(q, signal) {
   if (!GOOGLE_BOOKS_KEY) return [];
-  const url = `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&maxResults=20&printType=books&orderBy=relevance&country=BR&key=${encodeURIComponent(GOOGLE_BOOKS_KEY)}&fields=items(id,volumeInfo(title,subtitle,authors,publishedDate,pageCount,imageLinks,language))`;
-  const r = await fetch(url, { signal });
-  if (!r.ok) throw new Error('google ' + r.status);
-  const data = await r.json();
-  return (data.items || []).filter(it => it.volumeInfo?.title).map(gbToDoc);
+  // Duas perguntas ao mesmo tempo: a busca normal e uma só no título exato.
+  // A ordem do Google muda de uma busca para outra; assim, o título que a Quel digitou sempre entra na lista.
+  const ask = async (query, n) => {
+    const url = `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(query)}&maxResults=${n}&printType=books&orderBy=relevance&country=BR&key=${encodeURIComponent(GOOGLE_BOOKS_KEY)}&fields=items(id,volumeInfo(title,subtitle,authors,publishedDate,pageCount,imageLinks,language))`;
+    const r = await fetch(url, { signal });
+    if (!r.ok) throw new Error('google ' + r.status);
+    return (await r.json()).items || [];
+  };
+  const plain = q.trim().replace(/"/g, '');
+  const [a, b] = await Promise.allSettled([ask(plain, 20), plain.split(/\s+/).length <= 8 ? ask(`intitle:"${plain}"`, 10) : Promise.resolve([])]);
+  if (a.status === 'rejected' && b.status === 'rejected') throw a.reason;
+  const seen = new Set();
+  return [...(a.value || []), ...(b.value || [])].filter(it => it.volumeInfo?.title && !seen.has(it.id) && seen.add(it.id)).map(gbToDoc);
 }
 
 // Apple Books: grátis e sem chave. Tem ótimas capas, mas não tem os e-books exclusivos do KU.
@@ -307,9 +315,38 @@ async function searchApple(q, signal) {
   return (data.results || []).filter(x => x.trackName).map(appleToDoc);
 }
 
+// Nome de autora em maiúsculas ("HANNAH. HAZE") vira "Hannah Haze".
+export function tidyAuthor(n) {
+  n = String(n || '').replace(/\s+/g, ' ').trim();
+  if (n && n === n.toUpperCase() && /[A-Z]/.test(n)) n = n.toLowerCase().replace(/(\p{L}{2,})\.(?=\s)/gu, '$1').replace(/(^|[\s'.-])(\p{L})/gu, (m, a, b) => a + b.toUpperCase());
+  return n;
+}
+
+// Reordena: primeiro o que bate com o que a Quel digitou (as fontes mudam a ordem de uma busca para outra).
+export function rankResults(q, docs) {
+  const art = t => t.replace(/^(the|a|an) /, '');
+  const qn = art(normTxt(q)); const toks = qn.split(' ').filter(Boolean);
+  const score = d => {
+    const t = art(normTxt(d.title)), tw = new Set(t.split(' ')), aw = new Set(normTxt((d.author_name || []).join(' ')).split(' '));
+    const inTitle = toks.filter(k => tw.has(k)), rest = toks.filter(k => !tw.has(k));
+    let sc;
+    if (t === qn) sc = 100;
+    else if (t.startsWith(qn + ' ') || t.startsWith(qn + ':')) sc = 70;
+    else if (!rest.length) sc = 50;                                  // todas as palavras no título
+    else if (rest.every(k => aw.has(k))) sc = (qn.startsWith(t) ? 140 : 45 + 5 * (inTitle.length > 0)); // "título + autora"
+    else sc = 20 * toks.filter(k => tw.has(k) || aw.has(k)).length / (toks.length || 1);
+    if (normTxt(d.title) === normTxt(q)) sc += 5;                    // exatamente o que foi digitado (sem "The" a mais)
+    if (d.coverUrl || d.cover_i) sc += 3;
+    if (d.first_publish_year > 1900) sc += Math.min(d.first_publish_year - 1900, 200) / 100; // desempate: mais recente antes
+    return sc;
+  };
+  return docs.map((d, i) => ({ d, i, s: score(d) })).sort((x, y) => y.s - x.s || x.i - y.i).map(x => x.d);
+}
+
 export function mergeResults(google, open, apple = []) {
   const out = [], idx = new Map();
-  for (const d of [...google, ...apple, ...open]) {
+  for (const d0 of [...google, ...apple, ...open]) {
+    const d = { ...d0, author_name: (d0.author_name || []).map(tidyAuthor).filter(Boolean) };
     const k = bookKey(d);
     const ex = idx.get(k);
     if (!ex) { idx.set(k, d); out.push(d); continue; }
@@ -319,7 +356,7 @@ export function mergeResults(google, open, apple = []) {
     ex.number_of_pages_median ||= d.number_of_pages_median;
     if (d.first_publish_year && (!ex.first_publish_year || d.first_publish_year < ex.first_publish_year)) ex.first_publish_year = d.first_publish_year;
   }
-  return out.slice(0, 20);
+  return out;
 }
 
 async function doSearch(q, box) {
@@ -337,7 +374,7 @@ async function doSearch(q, box) {
     if (!ok) throw new Error('nenhuma fonte respondeu');
     const fonte = (nome, r, on = true) => !on ? `${nome}: sem chave` : r.status === 'fulfilled' ? `${nome}: ${r.value.length}` : `${nome}: não respondeu${/\d{3}/.test(r.reason?.message) ? ' (' + r.reason.message.match(/\d{3}/)[0] + ')' : ''}`;
     box._fontes = `${fonte('Google Books', g, !!GOOGLE_BOOKS_KEY)} · ${fonte('Apple Books', a)} · ${fonte('Open Library', o)} · versão ${VERSION}`;
-    showResults(q, mergeResults(g.value || [], o.value || [], a.value || []), box);
+    showResults(q, rankResults(q, mergeResults(g.value || [], o.value || [], a.value || [])).slice(0, 20), box);
   } catch (e) {
     // Só na prévia: sem acesso às fontes, usa a amostra de livros reais guardada em js/demo-catalog.js
     if (typeof window.__nookDemo === 'function') { showResults(q, window.__nookDemo(q).map(d => ({ ...d, olKey: d.key })), box, true); return; }
