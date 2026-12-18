@@ -3,7 +3,7 @@ import * as db from './db.js';
 import { GOOGLE_BOOKS_KEY, AMAZON_STORE } from './config.js';
 import { nightOf, addDays, streakInfo, greeting, backupDue, daysSince, esc, spineColor, spineSize, GENRES, TROPES, ymd } from './logic.js';
 
-const VERSION = '0.1.2';
+const VERSION = '0.1.3';
 const NAME = 'Quel';
 const GOAL_YEAR = 2027;
 
@@ -286,7 +286,7 @@ export function gbToDoc(it) {
 
 async function searchGoogle(q, signal) {
   if (!GOOGLE_BOOKS_KEY) return [];
-  const url = `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&maxResults=20&printType=books&orderBy=relevance&key=${encodeURIComponent(GOOGLE_BOOKS_KEY)}&fields=items(id,volumeInfo(title,subtitle,authors,publishedDate,pageCount,imageLinks,language))`;
+  const url = `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&maxResults=20&printType=books&orderBy=relevance&country=BR&key=${encodeURIComponent(GOOGLE_BOOKS_KEY)}&fields=items(id,volumeInfo(title,subtitle,authors,publishedDate,pageCount,imageLinks,language))`;
   const r = await fetch(url, { signal });
   if (!r.ok) throw new Error('google ' + r.status);
   const data = await r.json();
@@ -313,7 +313,11 @@ async function doSearch(q, box) {
   const timer = setTimeout(() => searchCtl.abort(), 10000);
   box.innerHTML = '<div class="skel"></div><div class="skel"></div><div class="skel"></div>';
   try {
-    const [g, o] = await Promise.allSettled([searchGoogle(q, searchCtl.signal), searchOpenLibrary(q, searchCtl.signal)]);
+    if (!navigator.onLine) throw new Error('sem internet');
+    // Cada fonte tem até 6 s; se uma travar, os resultados da outra aparecem do mesmo jeito.
+    const limit = (fn) => { const c = new AbortController(); const t = setTimeout(() => c.abort(), 6000); searchCtl.signal.addEventListener('abort', () => c.abort()); return fn(q, c.signal).finally(() => clearTimeout(t)); };
+    const [g, o] = await Promise.allSettled([limit(searchGoogle), limit(searchOpenLibrary)]);
+    if (searchCtl.signal.aborted && box.isConnected === false) return;
     const ok = (GOOGLE_BOOKS_KEY && g.status === 'fulfilled') || o.status === 'fulfilled';
     if (!ok) throw new Error('nenhuma fonte respondeu');
     showResults(q, mergeResults(g.value || [], o.value || []), box);
