@@ -3,7 +3,7 @@ import * as db from './db.js';
 import { GOOGLE_BOOKS_KEY, AMAZON_STORE } from './config.js';
 import { nightOf, addDays, streakInfo, greeting, backupDue, daysSince, esc, spineColor, spineSize, GENRES, TROPES, ymd } from './logic.js';
 
-const VERSION = '0.1.3';
+const VERSION = '0.1.4';
 const NAME = 'Quel';
 const GOAL_YEAR = 2027;
 
@@ -256,7 +256,7 @@ function viewEu() {
 /* ---------------- painel: buscar livro ---------------- */
 function openBusca(list = null) {
   const sh = openSheet(`${sheetHead('Adicionar livro')}
-    <form class="search" id="sForm" role="search"><label class="sr" for="q">Título ou autora</label><input class="inp" id="q" type="search" placeholder="Título ou autora" enterkeyhint="search" autocomplete="off" autocapitalize="none"><button class="btn primary" type="submit" aria-label="Buscar">${ic('search', 20)}</button></form>
+    <form class="search" id="sForm" role="search"><label class="sr" for="q">Título ou autora</label><input class="inp" id="q" type="search" placeholder="Título e autora" enterkeyhint="search" autocomplete="off" autocapitalize="none"><button class="btn primary" type="submit" aria-label="Buscar">${ic('search', 20)}</button></form>
     <div id="sRes" style="margin:10px 0"></div>
     <button class="btn quiet block" data-act="manual">Não achei: adicionar à mão</button>`, null, 'Adicionar livro');
   sh.dataset.list = list || '';
@@ -320,6 +320,8 @@ async function doSearch(q, box) {
     if (searchCtl.signal.aborted && box.isConnected === false) return;
     const ok = (GOOGLE_BOOKS_KEY && g.status === 'fulfilled') || o.status === 'fulfilled';
     if (!ok) throw new Error('nenhuma fonte respondeu');
+    const fonte = (nome, r, on = true) => !on ? `${nome}: sem chave` : r.status === 'fulfilled' ? `${nome}: ${r.value.length}` : `${nome}: não respondeu${/\d{3}/.test(r.reason?.message) ? ' (' + r.reason.message.match(/\d{3}/)[0] + ')' : ''}`;
+    box._fontes = `${fonte('Google Books', g, !!GOOGLE_BOOKS_KEY)} · ${fonte('Open Library', o)} · versão ${VERSION}`;
     showResults(q, mergeResults(g.value || [], o.value || []), box);
   } catch (e) {
     // Só na prévia: sem acesso às fontes, usa a amostra de livros reais guardada em js/demo-catalog.js
@@ -330,10 +332,11 @@ async function doSearch(q, box) {
 
 function showResults(q, docs, box, demo = false) {
     const note = demo ? '<div class="msg" style="margin-bottom:8px">Prévia: resultados de uma amostra de livros reais da Open Library guardada aqui. No app publicado, a busca usa a Open Library inteira.</div>' : '';
-    if (!docs.length) { box.innerHTML = note + `<div class="msg">Nada encontrado para “${esc(q)}”. Confira a grafia ou adicione à mão.</div>`; return; }
+    const fontes = box._fontes ? `<p class="xs mu" style="margin:8px 2px 0">${esc(box._fontes)}</p>` : ''; box._fontes = '';
+    if (!docs.length) { box.innerHTML = note + `<div class="msg">Nada encontrado para “${esc(q)}”. Tente título + autora (ex.: “Gild Raven Kennedy”) ou adicione à mão.</div>` + fontes; return; }
     const have = new Set([...S.books.values()].flatMap(b => [b.olKey, b.gbId]).filter(Boolean));
     box._docs = docs;
-    box.innerHTML = note + docs.map((d, i) => `<button class="result" data-act="pick" data-i="${i}">${cover({ id: d.key, title: d.title, coverId: d.cover_i, coverUrl: d.coverUrl }, 44, 66)}<div style="flex:1"><div class="rt">${esc(d.title)}</div><div class="xs mu">${esc((d.author_name || []).slice(0, 2).join(', ') || 'Autora desconhecida')}${d.first_publish_year ? ' · ' + d.first_publish_year : ''}</div>${(have.has(d.olKey) || have.has(d.gbId)) ? '<span class="seal ok" style="margin-top:4px">JÁ ESTÁ NA ESTANTE</span>' : ''}</div></button>`).join('');
+    box.innerHTML = note + docs.map((d, i) => `<button class="result" data-act="pick" data-i="${i}">${cover({ id: d.key, title: d.title, coverId: d.cover_i, coverUrl: d.coverUrl }, 44, 66)}<div style="flex:1"><div class="rt">${esc(d.title)}</div><div class="xs mu">${esc((d.author_name || []).slice(0, 2).join(', ') || 'Autora desconhecida')}${d.first_publish_year ? ' · ' + d.first_publish_year : ''}</div>${(have.has(d.olKey) || have.has(d.gbId)) ? '<span class="seal ok" style="margin-top:4px">JÁ ESTÁ NA ESTANTE</span>' : ''}</div></button>`).join('') + fontes;
 }
 
 /* ---------------- painel: formulário do livro ---------------- */

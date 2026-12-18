@@ -1,5 +1,5 @@
 // Service worker: guarda o app no iPhone para abrir sem internet.
-const VERSION = 'nook-v0.1.8';
+const VERSION = 'nook-v0.1.9';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css', 'fonts/fonts.css',
   'js/app.js', 'js/config.js', 'js/db.js', 'js/logic.js',
@@ -10,7 +10,7 @@ const SHELL = [
 const COVERS = 'nook-covers';
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== VERSION && k !== COVERS).map(k => caches.delete(k)))).then(() => self.clients.claim()));
@@ -21,12 +21,18 @@ self.addEventListener('fetch', e => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
 
-  // Arquivos do próprio app: primeiro o que está guardado; atualiza em segundo plano.
+  // Arquivos do próprio app: com internet, sempre a versão mais nova (até 4 s);
+  // sem internet ou se demorar, a versão guardada no iPhone.
   if (url.origin === location.origin) {
     e.respondWith(caches.open(VERSION).then(async c => {
-      const hit = await c.match(req, { ignoreSearch: true }) || (req.mode === 'navigate' ? await c.match('index.html') : null);
-      const net = fetch(req).then(r => { if (r.ok) c.put(req, r.clone()); return r; }).catch(() => null);
-      return hit || (await net) || new Response('Sem internet', { status: 503 });
+      const cached = () => c.match(req, { ignoreSearch: true }).then(h => h || (req.mode === 'navigate' ? c.match('index.html') : null));
+      try {
+        const r = await Promise.race([fetch(req, { cache: 'no-cache' }), new Promise((_, no) => setTimeout(() => no(new Error('lento')), 4000))]);
+        if (r.ok) { c.put(req, r.clone()); return r; }
+        return (await cached()) || r;
+      } catch {
+        return (await cached()) || new Response('Sem internet', { status: 503 });
+      }
     }));
     return;
   }
