@@ -3,7 +3,7 @@ import * as db from './db.js';
 import { GOOGLE_BOOKS_KEY, AMAZON_STORE } from './config.js';
 import { nightOf, addDays, streakInfo, greeting, backupDue, daysSince, esc, spineColor, spineSize, GENRES, TROPES, ymd } from './logic.js';
 
-const VERSION = '0.1.8';
+const VERSION = '0.1.9';
 const NAME = 'Quel';
 const GOAL_YEAR = 2027;
 
@@ -190,11 +190,24 @@ function viewHoje(opts) {
 
   return `<header class="top"><p class="date">${esc(dateTxt)}</p><h1>${greeting(now)}, ${NAME}</h1></header>
     ${due ? `<div class="alert" role="note">${ic('bell', 22, 'var(--act)')}<div><p><b>Faça uma cópia de segurança.</b> ${S.set.lastBackup ? `Faz ${daysSince(S.set.lastBackup)} dias desde a última.` : 'Você ainda não fez nenhuma.'} Seus dados ficam só neste iPhone.</p><div class="row"><button class="btn primary" data-act="backup">${ic('save', 18)} Fazer backup</button><button class="btn quiet" data-act="snooze">Depois</button></div></div></div>` : ''}
-    <button class="card streak" data-act="streakinfo" aria-label="Sequência: ${esc(stTitle)}"><div class="row between"><h2>${stTitle}</h2><span class="rec">recorde ${st.record}</span></div>${moons(st, opts.newMoon)}<p class="sm mu" style="margin:8px 0 0">${stSub}</p></button>
+    ${moonWindow(st, stTitle, stSub, opts.newMoon)}
     ${bookHtml}
-    <button class="btn primary block big" data-act="registrar">${ic('flame', 20)} Registrar leitura</button>
     ${goalHtml}
-    <button class="btn quiet block" data-act="busca">${ic('plus', 20)} Adicionar livro</button>`;
+    <button class="btn quiet block" data-act="busca">${ic('search', 20)} Adicionar livro</button>
+    <button class="fab" data-act="registrar" aria-label="Registrar leitura">${ic('plus', 30)}</button>`;
+}
+
+// Opção 2 · Janela de lua: a lua do céu é a sequência de noites.
+function moonWindow(st, title, sub, isNew) {
+  const stars = [[4, 6], [30, 5], [47, 8], [56, 18], [62, 6], [92, 10], [95, 60], [58, 52], [70, 72], [44, 64]]
+    .map(([x, y], i) => `<i class="st" style="left:${x}%;top:${y}%;opacity:${i % 2 ? .5 : .9}"></i>`).join('');
+  const spines = [...S.books.values()].slice(0, 5).map((b, i) => `<i style="background:${spineColor(b.id)};height:${22 + (i * 7) % 16}px"></i>`).join('')
+    || ['#5A2E1E', '#33402F', '#7A4A26', '#4A2C34'].map((c, i) => `<i style="background:${c};height:${24 + (i * 7) % 14}px"></i>`).join('');
+  const big = moon(st.phase / 7, isNew).replace('<svg ', '<svg class="bigmoon' + (isNew ? ' new' : '') + '" ').replace(' class="new"', '').replace(' class=""', '');
+  return `<button class="streak win" data-act="streakinfo" aria-label="Sequência: ${esc(title)}. ${esc(sub)}">
+    <span class="sky" aria-hidden="true">${stars}<span class="glow"></span>${big}<span class="mullion"></span><span class="sill"></span><span class="wcandle"></span><span class="wbooks">${spines}</span></span>
+    <span class="wtxt"><h2>${title}</h2><span class="wsub">${sub}</span><span class="rec">recorde ${st.record}</span></span>
+  </button>`;
 }
 
 /* ---------------- Estante ---------------- */
