@@ -3,7 +3,7 @@ import * as db from './db.js';
 import { GOOGLE_BOOKS_KEY, AMAZON_STORE } from './config.js';
 import { nightOf, addDays, streakInfo, greeting, backupDue, daysSince, esc, spineColor, spineSize, GENRES, TROPES, ymd } from './logic.js';
 
-const VERSION = '0.1.7';
+const VERSION = '0.1.8';
 const NAME = 'Quel';
 const GOAL_YEAR = 2027;
 
@@ -22,6 +22,7 @@ async function load() {
   S.logs = logs;
   S.goals = new Map(goals.map(g => [g.year, g]));
   S.set = Object.fromEntries(settings.map(s => [s.key, s.value]));
+  applyIcon(S.set.icon);
 }
 
 const today = () => nightOf(new Date());
@@ -246,7 +247,7 @@ function viewEu() {
       <button class="btn primary block" data-act="backup">${ic('save', 20)} Fazer backup</button>
       <label class="btn ghost block" style="cursor:pointer">${ic('upload', 20)} Restaurar de um arquivo<input type="file" id="restoreFile" accept="application/json,.json" class="sr"></label>
     </section>
-    ${standalone ? '' : `<section class="card stack"><h2>Instalar no iPhone</h2><ol class="sm" style="margin:0;padding-left:20px"><li>Abra este endereço no <b>Safari</b>.</li><li>Toque em <b>Compartilhar</b> (o quadrado com a seta).</li><li>Escolha <b>Adicionar à Tela de Início</b>.</li><li>Abra sempre pelo ícone da vela: assim ele funciona sem internet e seus dados ficam mais protegidos.</li></ol></section>`}
+    ${standalone ? `<section class="card stack"><h2>Ícone do app</h2>${iconPicker()}<p class="xs mu" style="margin:0">O iPhone grava o ícone na hora da instalação. Para trocar: <b>faça um backup antes</b> (apagar o app da Tela de Início apaga os dados dele), escolha o ícone no Safari, adicione de novo e use Restaurar.</p></section>` : `<section class="card stack"><h2>Instalar no iPhone</h2><p class="sm" style="margin:0"><b>1. Escolha o ícone</b></p>${iconPicker()}<ol class="sm" start="2" style="margin:0;padding-left:20px"><li>Toque em <b>Compartilhar</b> (o quadrado com a seta) no <b>Safari</b>.</li><li>Escolha <b>Adicionar à Tela de Início</b>.</li><li>Abra sempre pelo ícone: assim ele funciona sem internet e seus dados ficam mais protegidos.</li></ol></section>`}
     <section class="card goal"><span>Meta ${GOAL_YEAR}</span><b>${S.goals.get(GOAL_YEAR)?.target || 20} livros</b></section>
     <div class="soon">${pattern(90, 'pw')}<div class="in"><span class="seal">EM BREVE · FASE 5</span><h2 style="margin:10px 0 6px">Wrapped</h2><p class="mu" style="margin:0">Todo dia 1º, o seu mês em livros; em janeiro de 2028, o seu 2027 inteiro. Só aqui no app.</p></div></div>
     <section class="card stack"><h2>Cuidado</h2><p class="mu sm" style="margin:0">Apaga todos os livros, registros e a sequência deste iPhone. Faça um backup antes.</p><button class="btn danger block" data-act="wipe">Apagar todos os dados</button></section>
@@ -491,6 +492,18 @@ function amazonUrl(b) {
   return `${AMAZON_STORE}/s?k=${encodeURIComponent(q)}&i=digital-text`;
 }
 
+/* Ícone do app: o iPhone grava o ícone na hora de "Adicionar à Tela de Início". */
+const ICONS = [['vela', 'Vela', 'icons/icon-180.png', 'manifest.webmanifest'], ['lua', 'Lua', 'icons/icon-lua-180.png', 'manifest-lua.webmanifest'], ['selo', 'Selo de cera', 'icons/icon-selo-180.png', 'manifest-selo.webmanifest']];
+function applyIcon(key) {
+  const ic = ICONS.find(i => i[0] === key) || ICONS[0];
+  document.getElementById('lnkIcon')?.setAttribute('href', ic[2]);
+  document.getElementById('lnkManifest')?.setAttribute('href', ic[3]);
+}
+function iconPicker() {
+  const cur = S.set.icon || 'vela';
+  return `<div class="row" role="radiogroup" aria-label="Ícone do app" style="gap:12px;justify-content:space-between">${ICONS.map(([k, l, src]) => `<button type="button" class="iconpick" role="radio" data-act="icon" data-v="${k}" aria-checked="${k === cur}" aria-pressed="${k === cur}"><img src="${src}" alt="" width="64" height="64"><span>${l}</span></button>`).join('')}</div>`;
+}
+
 async function moveList(id, list) {
   const r = { ...(S.readings.get(id) || { bookId: id, percent: 0 }) }, now = Date.now();
   if (r.list === list) return;
@@ -587,6 +600,7 @@ document.addEventListener('click', async e => {
     case 'goshelf': S.tab = 'estante'; S.shelfList = el.dataset.list; return render();
     case 'list': S.shelfList = el.dataset.list; return render();
     case 'move': return moveList(id, el.dataset.list);
+    case 'icon': { S.set.icon = el.dataset.v; await db.setSetting('icon', el.dataset.v); applyIcon(el.dataset.v); render(); return toast(`Ícone “${ICONS.find(i => i[0] === el.dataset.v)[1]}” escolhido. Agora é só adicionar à Tela de Início.`); }
     case 'coverclear': sh._custom = null; return refreshCoverBlock(sh);
     case 'edit': { const b = S.books.get(id); return openBookForm({ ...b }, 'edit'); }
     case 'remove': {

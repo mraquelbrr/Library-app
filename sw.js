@@ -1,9 +1,9 @@
 // Service worker: guarda o app no iPhone para abrir sem internet.
-const VERSION = 'nook-v0.1.12';
+const VERSION = 'nook-v0.1.13';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css', 'fonts/fonts.css',
   'js/app.js', 'js/config.js', 'js/db.js', 'js/logic.js',
-  'icons/icon.svg', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
+  'icons/icon.svg', 'icons/icon-180.png', 'icons/icon-lua-180.png', 'icons/icon-selo-180.png', 'manifest-lua.webmanifest', 'manifest-selo.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png',
   'fonts/CormorantGaramond-italic-500-latin.woff2', 'fonts/CormorantGaramond-normal-500-latin.woff2', 'fonts/CormorantGaramond-normal-600-latin.woff2',
   'fonts/NunitoSans-normal-400-latin.woff2', 'fonts/NunitoSans-normal-600-latin.woff2', 'fonts/NunitoSans-normal-700-latin.woff2', 'fonts/NunitoSans-normal-800-latin.woff2'
 ];
