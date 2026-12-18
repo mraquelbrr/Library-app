@@ -1,5 +1,5 @@
 // Service worker: guarda o app no iPhone para abrir sem internet.
-const VERSION = 'nook-v0.1.9';
+const VERSION = 'nook-v0.1.10';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css', 'fonts/fonts.css',
   'js/app.js', 'js/config.js', 'js/db.js', 'js/logic.js',
@@ -37,8 +37,8 @@ self.addEventListener('fetch', e => {
     return;
   }
 
-  // Capas (Open Library e Google Books): guarda as que já apareceram, para ver sem internet.
-  if (url.hostname === 'covers.openlibrary.org' || url.hostname.endsWith('archive.org') || url.hostname === 'books.google.com' || url.hostname.endsWith('books.googleusercontent.com')) {
+  // Capas (Open Library, Google Books e Apple Books): guarda as que já apareceram, para ver sem internet.
+  if (url.hostname === 'covers.openlibrary.org' || url.hostname.endsWith('archive.org') || url.hostname === 'books.google.com' || url.hostname.endsWith('books.googleusercontent.com') || url.hostname.endsWith('mzstatic.com')) {
     e.respondWith(caches.open(COVERS).then(async c => {
       const hit = await c.match(req);
       if (hit) return hit;
@@ -46,5 +46,5 @@ self.addEventListener('fetch', e => {
       catch { return new Response('', { status: 504 }); }
     }));
   }
-  // Buscas (Open Library e Google Books): sempre pela internet (o app avisa quando não há).
+  // Buscas (Open Library, Google Books e Apple Books): sempre pela internet (o app avisa quando não há).
 });

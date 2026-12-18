@@ -3,7 +3,7 @@ import * as db from './db.js';
 import { GOOGLE_BOOKS_KEY, AMAZON_STORE } from './config.js';
 import { nightOf, addDays, streakInfo, greeting, backupDue, daysSince, esc, spineColor, spineSize, GENRES, TROPES, ymd } from './logic.js';
 
-const VERSION = '0.1.4';
+const VERSION = '0.1.5';
 const NAME = 'Quel';
 const GOAL_YEAR = 2027;
 
@@ -293,14 +293,29 @@ async function searchGoogle(q, signal) {
   return (data.items || []).filter(it => it.volumeInfo?.title).map(gbToDoc);
 }
 
-export function mergeResults(google, open) {
+// Apple Books: grátis e sem chave. Tem ótimas capas, mas não tem os e-books exclusivos do KU.
+export function appleToDoc(r) {
+  const art = r.artworkUrl100 || r.artworkUrl60 || '';
+  return { key: 'ap:' + r.trackId, apId: String(r.trackId), title: r.trackName, author_name: r.artistName ? r.artistName.split(/\s*&\s*|,\s*/).filter(Boolean) : [], first_publish_year: r.releaseDate ? Number(String(r.releaseDate).slice(0, 4)) || null : null, number_of_pages_median: null, coverUrl: art ? art.replace(/\/\d+x\d+bb\./, '/600x600bb.') : null };
+}
+
+async function searchApple(q, signal) {
+  const url = `https://itunes.apple.com/search?media=ebook&entity=ebook&country=br&limit=15&term=${encodeURIComponent(q)}`;
+  const r = await fetch(url, { signal });
+  if (!r.ok) throw new Error('apple ' + r.status);
+  const data = await r.json();
+  return (data.results || []).filter(x => x.trackName).map(appleToDoc);
+}
+
+export function mergeResults(google, open, apple = []) {
   const out = [], idx = new Map();
-  for (const d of [...google, ...open]) {
+  for (const d of [...google, ...apple, ...open]) {
     const k = bookKey(d);
     const ex = idx.get(k);
     if (!ex) { idx.set(k, d); out.push(d); continue; }
     // mesmo livro nas duas fontes: completa o que faltar
-    ex.coverUrl ||= d.coverUrl; ex.cover_i ||= d.cover_i; ex.olKey ||= d.olKey; ex.gbId ||= d.gbId;
+    if (d.apId && d.coverUrl) ex.coverUrl = d.coverUrl; // capa da Apple é a de maior resolução
+    ex.coverUrl ||= d.coverUrl; ex.cover_i ||= d.cover_i; ex.olKey ||= d.olKey; ex.gbId ||= d.gbId; ex.apId ||= d.apId;
     ex.number_of_pages_median ||= d.number_of_pages_median;
     if (d.first_publish_year && (!ex.first_publish_year || d.first_publish_year < ex.first_publish_year)) ex.first_publish_year = d.first_publish_year;
   }
@@ -316,13 +331,13 @@ async function doSearch(q, box) {
     if (!navigator.onLine) throw new Error('sem internet');
     // Cada fonte tem até 6 s; se uma travar, os resultados da outra aparecem do mesmo jeito.
     const limit = (fn) => { const c = new AbortController(); const t = setTimeout(() => c.abort(), 6000); searchCtl.signal.addEventListener('abort', () => c.abort()); return fn(q, c.signal).finally(() => clearTimeout(t)); };
-    const [g, o] = await Promise.allSettled([limit(searchGoogle), limit(searchOpenLibrary)]);
+    const [g, a, o] = await Promise.allSettled([limit(searchGoogle), limit(searchApple), limit(searchOpenLibrary)]);
     if (searchCtl.signal.aborted && box.isConnected === false) return;
-    const ok = (GOOGLE_BOOKS_KEY && g.status === 'fulfilled') || o.status === 'fulfilled';
+    const ok = (GOOGLE_BOOKS_KEY && g.status === 'fulfilled') || a.status === 'fulfilled' || o.status === 'fulfilled';
     if (!ok) throw new Error('nenhuma fonte respondeu');
     const fonte = (nome, r, on = true) => !on ? `${nome}: sem chave` : r.status === 'fulfilled' ? `${nome}: ${r.value.length}` : `${nome}: não respondeu${/\d{3}/.test(r.reason?.message) ? ' (' + r.reason.message.match(/\d{3}/)[0] + ')' : ''}`;
-    box._fontes = `${fonte('Google Books', g, !!GOOGLE_BOOKS_KEY)} · ${fonte('Open Library', o)} · versão ${VERSION}`;
-    showResults(q, mergeResults(g.value || [], o.value || []), box);
+    box._fontes = `${fonte('Google Books', g, !!GOOGLE_BOOKS_KEY)} · ${fonte('Apple Books', a)} · ${fonte('Open Library', o)} · versão ${VERSION}`;
+    showResults(q, mergeResults(g.value || [], o.value || [], a.value || []), box);
   } catch (e) {
     // Só na prévia: sem acesso às fontes, usa a amostra de livros reais guardada em js/demo-catalog.js
     if (typeof window.__nookDemo === 'function') { showResults(q, window.__nookDemo(q).map(d => ({ ...d, olKey: d.key })), box, true); return; }
@@ -334,15 +349,16 @@ function showResults(q, docs, box, demo = false) {
     const note = demo ? '<div class="msg" style="margin-bottom:8px">Prévia: resultados de uma amostra de livros reais da Open Library guardada aqui. No app publicado, a busca usa a Open Library inteira.</div>' : '';
     const fontes = box._fontes ? `<p class="xs mu" style="margin:8px 2px 0">${esc(box._fontes)}</p>` : ''; box._fontes = '';
     if (!docs.length) { box.innerHTML = note + `<div class="msg">Nada encontrado para “${esc(q)}”. Tente título + autora (ex.: “Gild Raven Kennedy”) ou adicione à mão.</div>` + fontes; return; }
-    const have = new Set([...S.books.values()].flatMap(b => [b.olKey, b.gbId]).filter(Boolean));
+    const have = new Set([...S.books.values()].flatMap(b => [b.olKey, b.gbId, b.apId]).filter(Boolean));
     box._docs = docs;
-    box.innerHTML = note + docs.map((d, i) => `<button class="result" data-act="pick" data-i="${i}">${cover({ id: d.key, title: d.title, coverId: d.cover_i, coverUrl: d.coverUrl }, 44, 66)}<div style="flex:1"><div class="rt">${esc(d.title)}</div><div class="xs mu">${esc((d.author_name || []).slice(0, 2).join(', ') || 'Autora desconhecida')}${d.first_publish_year ? ' · ' + d.first_publish_year : ''}</div>${(have.has(d.olKey) || have.has(d.gbId)) ? '<span class="seal ok" style="margin-top:4px">JÁ ESTÁ NA ESTANTE</span>' : ''}</div></button>`).join('') + fontes;
+    box.innerHTML = note + docs.map((d, i) => `<button class="result" data-act="pick" data-i="${i}">${cover({ id: d.key, title: d.title, coverId: d.cover_i, coverUrl: d.coverUrl }, 44, 66)}<div style="flex:1"><div class="rt">${esc(d.title)}</div><div class="xs mu">${esc((d.author_name || []).slice(0, 2).join(', ') || 'Autora desconhecida')}${d.first_publish_year ? ' · ' + d.first_publish_year : ''}</div>${(have.has(d.olKey) || have.has(d.gbId) || have.has(d.apId)) ? '<span class="seal ok" style="margin-top:4px">JÁ ESTÁ NA ESTANTE</span>' : ''}</div></button>`).join('') + fontes;
 }
 
 /* ---------------- painel: formulário do livro ---------------- */
 /* Capa no formulário: a da busca ou uma foto escolhida pela Quel */
 function coverBlock(pre, custom) {
-  const src = pre.gbId && pre.olKey ? 'do Google Books e da Open Library' : pre.gbId ? 'do Google Books' : pre.olKey ? 'da Open Library' : '';
+  const names = [pre.gbId && 'Google Books', pre.apId && 'Apple Books', pre.olKey && 'Open Library'].filter(Boolean);
+  const src = names.length ? 'de ' + names.join(' + ') : '';
   const hasSearch = !!(pre.coverId || pre.coverUrl);
   const txt = custom ? 'Capa: sua foto.' : hasSearch ? `Capa e dados ${src}. Dá para corrigir tudo abaixo.` : src ? `Dados ${src}, sem capa. Você pode pôr uma foto.` : 'Sem capa ainda. Você pode pôr uma foto.';
   return `<div class="row" style="margin-bottom:12px;align-items:flex-start;gap:14px">${cover({ id: pre.id || pre.olKey || pre.gbId || 'x', title: pre.title || 'Capa', coverId: pre.coverId, coverUrl: pre.coverUrl, customCover: custom }, 64, 96)}
@@ -408,7 +424,7 @@ async function saveBookForm(form) {
   const mode = form.dataset.mode, now = Date.now();
   const id = mode === 'edit' ? form.dataset.id : db.uid();
   const old = S.books.get(id) || {};
-  const book = { ...old, id, title, authors: (f.get('authors') || '').split(',').map(s => s.trim()).filter(Boolean), seriesId, seriesNumber: (f.get('seriesNumber') || '').trim() || null, pages: Number(f.get('pages')) || null, genres: picked('genres'), tropes: picked('tropes'), ku: !!f.get('ku'), olKey: pre.olKey || old.olKey || null, gbId: pre.gbId || old.gbId || null, coverId: pre.coverId || old.coverId || null, coverUrl: pre.coverUrl || old.coverUrl || null, customCover: sh._custom === undefined ? (old.customCover || pre.customCover || null) : sh._custom, addedAt: old.addedAt || now, updatedAt: now };
+  const book = { ...old, id, title, authors: (f.get('authors') || '').split(',').map(s => s.trim()).filter(Boolean), seriesId, seriesNumber: (f.get('seriesNumber') || '').trim() || null, pages: Number(f.get('pages')) || null, genres: picked('genres'), tropes: picked('tropes'), ku: !!f.get('ku'), olKey: pre.olKey || old.olKey || null, gbId: pre.gbId || old.gbId || null, apId: pre.apId || old.apId || null, coverId: pre.coverId || old.coverId || null, coverUrl: pre.coverUrl || old.coverUrl || null, customCover: sh._custom === undefined ? (old.customCover || pre.customCover || null) : sh._custom, addedAt: old.addedAt || now, updatedAt: now };
   ops.push({ store: 'books', value: book });
   if (mode === 'add') {
     const list = sh.dataset.list;
@@ -547,9 +563,9 @@ document.addEventListener('click', async e => {
     case 'manual': { const list = sh?.dataset.list || null; const typed = sh?.querySelector('#q')?.value.trim() || ''; return openBookForm({ list: list || undefined, title: typed || undefined }); }
     case 'pick': {
       const d = sh.querySelector('#sRes')._docs[Number(el.dataset.i)];
-      const exist = [...S.books.values()].find(b => (d.olKey && b.olKey === d.olKey) || (d.gbId && b.gbId === d.gbId));
+      const exist = [...S.books.values()].find(b => (d.olKey && b.olKey === d.olKey) || (d.gbId && b.gbId === d.gbId) || (d.apId && b.apId === d.apId));
       if (exist) return openFicha(exist.id);
-      return openBookForm({ title: d.title, authors: (d.author_name || []).slice(0, 3), coverId: d.cover_i || null, coverUrl: d.coverUrl || null, olKey: d.olKey || null, gbId: d.gbId || null, pages: d.number_of_pages_median || '', list: sh.dataset.list || undefined });
+      return openBookForm({ title: d.title, authors: (d.author_name || []).slice(0, 3), coverId: d.cover_i || null, coverUrl: d.coverUrl || null, olKey: d.olKey || null, gbId: d.gbId || null, apId: d.apId || null, pages: d.number_of_pages_median || '', list: sh.dataset.list || undefined });
     }
     case 'addtrope': {
       const inp = sh.querySelector('#newTrope'); const t = inp.value.trim().toLowerCase(); if (!t) return;
